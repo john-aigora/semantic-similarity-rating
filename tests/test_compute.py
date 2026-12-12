@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from semantic_similarity_rating.compute import (
     scale_pmf,
+    scale_pmfs,
     response_embeddings_to_pmf,
 )
 
@@ -70,6 +71,13 @@ class TestScalePMF:
         capped = scale_pmf(pmf, temperature=100.0, max_temp=5.0)
         expected = scale_pmf(pmf, temperature=5.0)
         assert np.allclose(capped, expected)
+
+    def test_low_temperature_preserves_ties_and_uniform_rows(self):
+        pmfs = np.array([[0.4, 0.4, 0.1, 0.1], [0.25] * 4], dtype=np.float32)
+        expected = np.array([[0.5, 0.5, 0, 0], [0.25] * 4])
+        np.testing.assert_allclose(scale_pmfs(pmfs, 0.001), expected)
+        for row, target in zip(pmfs, expected):
+            np.testing.assert_allclose(scale_pmf(row, 0.001), target)
 
 
 class TestEmbeddingsToPMF:

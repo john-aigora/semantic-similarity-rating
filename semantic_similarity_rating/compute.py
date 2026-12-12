@@ -16,6 +16,15 @@ distributions.
 import numpy as np
 
 
+def _scale_by_power(pmfs, temperature, *, axis):
+    if 0 < temperature < 1:
+        # The common factor cancels on normalization. Keeping the largest
+        # weight at one prevents every weight from underflowing to zero.
+        pmfs = pmfs / np.max(pmfs, axis=axis, keepdims=True)
+    hist = pmfs ** (1 / temperature)
+    return hist / hist.sum(axis=axis, keepdims=True)
+
+
 def scale_pmf(pmf, temperature, max_temp=np.inf):
     """
     Scale a PMF using temperature scaling.
@@ -47,11 +56,7 @@ def scale_pmf(pmf, temperature, max_temp=np.inf):
             new_pmf = np.zeros_like(pmf)
             new_pmf[np.argmax(pmf)] = 1.0
             return new_pmf
-    elif temperature > max_temp:
-        hist = pmf ** (1 / max_temp)
-    else:
-        hist = pmf ** (1 / temperature)
-    return hist / hist.sum()
+    return _scale_by_power(pmf, min(temperature, max_temp), axis=None)
 
 
 def scale_pmfs(pmfs, temperature, max_temp=np.inf):
@@ -89,9 +94,7 @@ def scale_pmfs(pmfs, temperature, max_temp=np.inf):
         out[uniform_rows] = pmfs[uniform_rows]
         return out
 
-    t = min(temperature, max_temp)
-    hist = pmfs ** (1 / t)
-    return hist / hist.sum(axis=1, keepdims=True)
+    return _scale_by_power(pmfs, min(temperature, max_temp), axis=1)
 
 
 def cosine_similarity_matrix(matrix_responses, matrix_likert_sentences):
