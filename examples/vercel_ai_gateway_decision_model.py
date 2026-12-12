@@ -60,12 +60,17 @@ class GatewayDecisionModel:
                 "criteria": dict(zip(keys, options)),
             }
             answer = self._decide(state, {"answer": question})["answers"]["answer"]
-            rows.append([answer["probabilities"][key] for key in keys])
-        if not rows:
-            return np.empty((0, len(options)), dtype=float)
-        probs = np.array(rows, dtype=float)
-        # The gateway rounds probabilities, so renormalize each row.
-        return probs / probs.sum(axis=1, keepdims=True)
+            row = np.array([answer["probabilities"][key] for key in keys], dtype=float)
+            total = row.sum()
+            # Allow rounding to two decimal places, at most 0.005 per option.
+            if (
+                not np.all((0 <= row) & (row <= 1))
+                or total == 0
+                or abs(total - 1) > 0.005 * len(keys)
+            ):
+                raise ValueError("The gateway returned invalid choice probabilities.")
+            rows.append(row / total)
+        return np.asarray(rows).reshape(len(rows), len(options))
 
     def _decide(self, state, questions):
         body = {"state": state, "questions": questions}

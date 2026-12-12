@@ -74,30 +74,33 @@ print(survey_pmf)
 
 ## Choice probabilities from decision models
 
-Some models return a probability for each option of a multiple-choice question rather than free text. You can use any such model with SSR. Ask it which reference sentence the respondent would most likely say in reply to the survey question, and give it each reference set as the options. A chosen sentence isn't read as its own scale point. It gets the PMF that SSR gives a free-text response equal to that sentence (`get_anchor_kernel`), and the choice probabilities weight those PMFs, so the output is on the same scale as `get_response_pmfs` and nothing is fitted to survey data.
+If your model returns a probability for each option, ask which reference sentence the respondent would most likely say in reply to the survey question. Present each reference set separately.
 
-If you already have the probabilities, pass them in directly:
+For one set, each row of `get_anchor_kernel` is the PMF that SSR would give the corresponding sentence as a free-text response. `get_choice_pmfs` weights those rows by the model's probabilities. With `"mean"`, it averages the resulting PMFs across sets. Temperature scaling happens once at the end.
+
+These examples use the `rater` from the quick start. Each row represents one respondent, and the columns follow the set's `int_response` order. Use the same respondent order across sets.
 
 ```python
-# Each row is one respondent, and the columns follow the set's int_response order.
-choice_probabilities = np.array([[0.05, 0.10, 0.15, 0.40, 0.30]])
-pmfs = rater.get_choice_pmfs("set1", choice_probabilities)
+probs_1 = np.array([[0.05, 0.10, 0.15, 0.40, 0.30]])
+probs_2 = np.array([[0.05, 0.10, 0.10, 0.50, 0.25]])
+pmfs = rater.get_choice_pmfs("set1", probs_1)
 
 # Average over all reference sets, with one array per set.
 pmfs = rater.get_choice_pmfs("mean", {"set1": probs_1, "set2": probs_2})
 ```
 
-To have the rater call the model for you, wrap your model in a class with a `choice_probabilities(contexts, options)` method (the `DecisionModel` protocol). Each context is whatever your model needs for one respondent. The rater calls the model once per reference set:
+To have the rater call your model, implement the `DecisionModel` protocol. The rater calls `choice_probabilities(contexts, options)` once per reference set. Return one probability per option in the order given, with each row summing to one. This simple baseline gives every option equal probability.
 
 ```python
-class MyModel:
+class UniformModel:
     def choice_probabilities(self, contexts, options):
-        ...  # return an array of shape (len(contexts), len(options))
+        return np.full((len(contexts), len(options)), 1 / len(options))
 
-pmfs = rater.get_decision_model_pmfs("mean", contexts, MyModel())
+contexts = [{"respondent": "A frequent buyer"}, {"respondent": "A first-time buyer"}]
+pmfs = rater.get_decision_model_pmfs("mean", contexts, UniformModel())
 ```
 
-`examples/vercel_ai_gateway_decision_model.py` shows one such wrapper for a decision model served through the Vercel AI Gateway. It's an example, not a requirement.
+The [Vercel AI Gateway example](examples/vercel_ai_gateway_decision_model.py) shows how to wrap a hosted decision model.
 
 ## Methodology
 
