@@ -2,7 +2,7 @@
 This example DecisionModel calls a decision model through the Vercel AI Gateway.
 
 This is one way to plug a decision model into ``ResponseRater.get_decision_model_pmfs``.
-Any model that returns choice probabilities works; replace this class with your own.
+Any model that returns choice probabilities works. Replace this class with your own.
 It adds no dependencies beyond this package and the standard library. Set
 ``AI_GATEWAY_API_KEY`` before running it.
 
@@ -60,20 +60,32 @@ class GatewayDecisionModel:
                 "criteria": dict(zip(keys, options)),
             }
             answer = self._decide(state, {"answer": question})["answers"]["answer"]
-            row = np.array([answer["probabilities"][key] for key in keys], dtype=float)
+            probabilities = answer.get("probabilities")
+            if (
+                answer.get("type") != "choice"
+                or answer.get("choice") not in keys
+                or not isinstance(probabilities, dict)
+                or probabilities.keys() != set(keys)
+                or any(type(p) not in (int, float) for p in probabilities.values())
+            ):
+                raise ValueError("Expected a choice and one probability per option.")
+            row = np.array([probabilities[key] for key in keys], dtype=float)
             total = row.sum()
             # Allow rounding to two decimal places, at most 0.005 per option.
             if (
                 not np.all((0 <= row) & (row <= 1))
                 or total == 0
-                or abs(total - 1) > 0.005 * len(keys)
+                or abs(total - 1) > 0.005 * len(keys) + 1e-12
             ):
                 raise ValueError("The gateway returned invalid choice probabilities.")
             rows.append(row / total)
         return np.asarray(rows).reshape(len(rows), len(options))
 
     def _decide(self, state, questions):
-        body = {"state": state, "questions": questions}
+        body = {
+            "stateParts": [{"type": "json", "value": state}],
+            "questions": questions,
+        }
         if self.provider_options:
             body["providerOptions"] = self.provider_options
         request = urllib.request.Request(

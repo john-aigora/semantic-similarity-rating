@@ -78,7 +78,7 @@ If your model returns a probability for each option, ask which reference sentenc
 
 For one set, each row of `get_anchor_kernel` is the PMF that SSR would give the corresponding sentence as a free-text response. `get_choice_pmfs` weights those rows by the model's probabilities. With `"mean"`, it averages the resulting PMFs across sets. Temperature scaling happens once at the end.
 
-These examples use the `rater` from the quick start. Each row represents one respondent, and the columns follow the set's `int_response` order. Use the same respondent order across sets.
+These examples use the `rater` from the quick start. Each row represents one response, and the columns follow the set's `int_response` order. Use the same row order across sets.
 
 ```python
 probs_1 = np.array([[0.05, 0.10, 0.15, 0.40, 0.30]])
@@ -100,7 +100,9 @@ contexts = [{"respondent": "A frequent buyer"}, {"respondent": "A first-time buy
 pmfs = rater.get_decision_model_pmfs("mean", contexts, UniformModel())
 ```
 
-The [Vercel AI Gateway example](examples/vercel_ai_gateway_decision_model.py) shows how to wrap a hosted decision model.
+The [Vercel AI Gateway example](examples/vercel_ai_gateway_decision_model.py) makes one request per context per reference set. Your own adapter controls request grouping and concurrency.
+
+If a provider can score multiple questions separately over shared input, you can collect all products for one respondent in one request. For example, eight products and six reference sets require 48 choice questions. Arrange the answers into six arrays, one per set, with a row per respondent–product pair in the same order. Pass the arrays to `get_choice_pmfs("mean", probabilities_by_set)`. Even when questions cannot see each other's answers, showing other products in the shared input can change ratings.
 
 ## Methodology
 
