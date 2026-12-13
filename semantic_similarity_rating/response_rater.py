@@ -280,8 +280,8 @@ class ResponseRater:
         dict
             Maps reference-set id (str) to a stats dict from
             :func:`compute.precompute_similarity_stats`. Keys in the dict are
-            ``cos`` (``(n, 5)``), ``cos_min`` (``(n, 1)``), ``cos_sum`` (``(n, 1)``),
-            and ``min_indices`` (``(n,)``).
+            ``cos`` (``(n, 5)``), ``cos_min``, ``cos_sum`` and ``shifted_sum`` (each
+            ``(n, 1)``), and ``min_indices`` (``(n,)``).
         """
         if self.embedding_mode:
             if not isinstance(llm_responses, np.ndarray):
@@ -478,16 +478,18 @@ class ResponseRater:
                 raise ValueError(
                     "For 'mean', every set needs the same number of rows of choice probabilities."
                 )
+            row_sums = probs.sum(axis=1, keepdims=True)
             if (
                 not np.all(np.isfinite(probs))
                 or np.any(probs < 0)
-                or not np.allclose(probs.sum(axis=1), 1.0, rtol=0.0, atol=1e-6)
+                or not np.allclose(row_sums, 1.0, rtol=0.0, atol=1e-6)
             ):
                 raise ValueError(
                     f"Each row of choice probabilities for set {set_id!r} must be "
                     "finite, non-negative and sum to one."
                 )
-            pmfs = probs @ kernel
+            # Remove tolerated rounding error without changing the caller's array.
+            pmfs = (probs / row_sums) @ kernel
             if total is None:
                 total = pmfs
             else:

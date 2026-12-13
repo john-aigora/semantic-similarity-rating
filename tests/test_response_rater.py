@@ -300,6 +300,29 @@ class TestChoicePmfs:
         pmfs = rater.get_choice_pmfs("set1", [[0.2] * 5], temperature=0.0001)
         assert_valid_pmf(pmfs, expected_rows=1)
 
+    def test_close_float32_anchors_match_direct_and_cached_scoring(self):
+        rater = self._rater()
+        # Mimic an encoder returning distinct but nearly parallel vectors.
+        anchors = np.array([[1, i / 100] for i in range(5)], dtype=np.float32)
+        rater.reference_matrices["set1"] = anchors.T
+        direct = rater.get_response_pmfs("set1", anchors)
+        stats = rater.compute_response_similarities(anchors)
+        cached = rater.pmfs_from_similarities("set1", stats)
+        certain = rater.get_choice_pmfs("set1", np.eye(5))
+        np.testing.assert_allclose(direct.sum(axis=1), 1.0, rtol=2e-7)
+        np.testing.assert_allclose(cached, direct)
+        np.testing.assert_allclose(certain, direct)
+
+    def test_rounded_choice_weights_normalize_without_mutating_input(self):
+        rater = self._rater()
+        probs = np.array([[0.5, 0.5000009, 0, 0, 0]])
+        probs.setflags(write=False)
+        result = rater.get_choice_pmfs("set1", probs)
+        np.testing.assert_allclose(result.sum(axis=1), 1.0, rtol=1e-12)
+        np.testing.assert_allclose(
+            result, (probs / probs.sum()) @ rater.get_anchor_kernel("set1")
+        )
+
     def test_undefined_anchor_kernel_rejected(self):
         df = create_test_dataframe(include_embeddings=True).with_columns(
             po.lit([1.0, 0.0]).alias("embedding")
