@@ -4,7 +4,8 @@ This example DecisionModel calls a decision model through the Vercel AI Gateway.
 This is one way to plug a decision model into ``ResponseRater.get_decision_model_pmfs``.
 Any model that returns choice probabilities works. Replace this class with your own.
 It adds no dependencies beyond this package and the standard library. Set
-``AI_GATEWAY_API_KEY`` before running it.
+``AI_GATEWAY_API_KEY`` before running it. Set ``DECISION_MODEL_ID`` to try another
+gateway decision model. The default is ``typesafe-ai/jev``.
 
 The request follows the gateway's decision model API as the AI SDK sends it
 (``@ai-sdk/gateway``, ``experimental_decide``). Check the AI Gateway documentation
@@ -118,7 +119,7 @@ if __name__ == "__main__":
         )
     )
     model = GatewayDecisionModel(
-        model_id="typesafe-ai/jev",
+        model_id=os.environ.get("DECISION_MODEL_ID", "typesafe-ai/jev"),
         survey_question="How likely are you to purchase the product?",
         provider_options={"gateway": {"zeroDataRetention": True}},
     )
