@@ -59,7 +59,7 @@ def _assert_reference_sentence_dataframe_structure(df, embeddings_column=None):
         assert all([i + 1 == r for i, r in enumerate(sorted(int_resps))])
 
 
-def _validate_choice_settings(temperature, epsilon):
+def _validate_kernel_settings(temperature, epsilon):
     if not np.isfinite(temperature) or temperature < 0:
         raise ValueError("temperature must be finite and non-negative.")
     if not np.isfinite(epsilon) or epsilon < 0:
@@ -69,18 +69,20 @@ def _validate_choice_settings(temperature, epsilon):
 @runtime_checkable
 class DecisionModel(Protocol):
     """
-    A DecisionModel returns choice probabilities over a list of options.
+    A DecisionModel returns probabilities over ordered levels.
 
-    Implement ``choice_probabilities`` with the model and prompt of your choice.
+    Implement ``score_probabilities`` with any model and prompt.
     Each context is whatever your model needs for one respondent, for example a
-    respondent profile, a product description and the survey question. Ask the
-    model which option this respondent would most likely say in reply.
+    respondent profile, a product description and the survey question. The levels
+    are one set's reference sentences, from lowest to highest. Ask the model which
+    level this respondent's reply would match, for example with a score question
+    that uses the levels as its rubric.
     """
 
-    def choice_probabilities(
-        self, contexts: Sequence[Any], options: list[str]
+    def score_probabilities(
+        self, contexts: Sequence[Any], levels: list[str]
     ) -> np.ndarray:
-        """Return an array of shape ``(len(contexts), len(options))`` whose rows sum to one."""
+        """Return an array of shape ``(len(contexts), len(levels))`` whose rows sum to one."""
         ...
 
 
@@ -369,7 +371,7 @@ class ResponseRater:
             If temperature or epsilon is negative or non-finite, or the reference
             embeddings do not define a valid PMF for every sentence.
         """
-        _validate_choice_settings(temperature, epsilon)
+        _validate_kernel_settings(temperature, epsilon)
         M = self.reference_matrices[reference_set_id]
         with np.errstate(divide="ignore", invalid="ignore"):
             kernel = compute.response_embeddings_to_pmf(M.T, M, epsilon)
@@ -382,8 +384,8 @@ class ResponseRater:
             kernel = compute.scale_pmfs(kernel, temperature)
         return kernel
 
-    def get_choice_pmfs(
-        self, reference_set_id, choice_probabilities, temperature=1.0, epsilon=0.0
+    def get_score_pmfs(
+        self, reference_set_id, score_probabilities, temperature=1.0, epsilon=0.0
     ):
         """
         Convert probabilities over reference sentences into SSR PMFs.
@@ -391,9 +393,9 @@ class ResponseRater:
         For one reference set, the unscaled PMF is the weighted average of
         the anchor kernel's rows.
 
-        ``pmf = choice_probabilities @ get_anchor_kernel(reference_set_id)``
+        ``pmf = score_probabilities @ get_anchor_kernel(reference_set_id)``
 
-        For a single set, choosing sentence j with certainty gives the same PMF
+        For a single set, putting all probability on sentence j gives the same PMF
         as scoring that sentence with :meth:`get_response_pmfs`. With ``'mean'``,
         each set uses its own sentences. The per-set PMFs are averaged before
         applying temperature scaling once, as in :meth:`get_response_pmfs`.
@@ -402,9 +404,9 @@ class ResponseRater:
         ----------
         reference_set_id : str
             ID of the reference set, or ``'mean'`` to average over all sets.
-        choice_probabilities : numpy.ndarray or Mapping
+        score_probabilities : numpy.ndarray or Mapping
             For one set: array of shape ``(n_responses, n_likert_points)`` whose
-            columns follow the set's ``int_response`` order. For ``'mean'``: a
+            columns are the set's sentences as levels, in ``int_response`` order. For ``'mean'``: a
             mapping from every reference set ID to such an array, all with the
             same number of rows.
         temperature : float, default 1.0
@@ -426,31 +428,31 @@ class ResponseRater:
             :meth:`get_anchor_kernel`.
         """
         if isinstance(reference_set_id, str) and reference_set_id.lower() == "mean":
-            if not isinstance(choice_probabilities, Mapping) or set(
-                choice_probabilities
+            if not isinstance(score_probabilities, Mapping) or set(
+                score_probabilities
             ) != set(self.reference_matrices):
                 raise ValueError(
-                    "For 'mean', choice_probabilities must map every reference set ID "
-                    "to an array of choice probabilities."
+                    "For 'mean', score_probabilities must map every reference set ID "
+                    "to an array of score probabilities."
                 )
             set_ids = self.available_reference_sets
         else:
-            if isinstance(choice_probabilities, Mapping):
+            if isinstance(score_probabilities, Mapping):
                 raise ValueError(
                     "Pass a mapping of arrays only with reference_set_id='mean'."
                 )
             set_ids = [reference_set_id]
-            choice_probabilities = {reference_set_id: choice_probabilities}
+            score_probabilities = {reference_set_id: score_probabilities}
 
-        return self._score_choices(
-            set_ids, choice_probabilities.__getitem__, temperature, epsilon
+        return self._score_levels(
+            set_ids, score_probabilities.__getitem__, temperature, epsilon
         )
 
-    def _score_choices(
+    def _score_levels(
         self, set_ids, probabilities_for, temperature, epsilon, *, n_contexts=None
     ):
         """Score each answer before the next call can reuse its output buffer."""
-        _validate_choice_settings(temperature, epsilon)
+        _validate_kernel_settings(temperature, epsilon)
         if not set_ids:
             raise ValueError("At least one reference set is required.")
 
@@ -460,23 +462,23 @@ class ResponseRater:
             probs = np.asarray(probabilities_for(set_id))
             if np.iscomplexobj(probs):
                 raise ValueError(
-                    f"Choice probabilities for set {set_id!r} must be real."
+                    f"Score probabilities for set {set_id!r} must be real."
                 )
             probs = probs.astype(float, copy=False)
             if n_contexts is not None and probs.shape != (n_contexts, kernel.shape[0]):
                 raise ValueError(
                     f"The model returned an array of shape {probs.shape} for set {set_id!r}. "
-                    f"Expected one row per context and one column per option "
+                    f"Expected one row per context and one column per level "
                     f"({n_contexts}, {kernel.shape[0]})."
                 )
             if probs.ndim != 2 or probs.shape[1] != kernel.shape[0]:
                 raise ValueError(
-                    f"Expected choice probabilities of shape (n_responses, {kernel.shape[0]}) "
+                    f"Expected score probabilities of shape (n_responses, {kernel.shape[0]}) "
                     f"for set {set_id!r}, got {probs.shape}."
                 )
             if total is not None and probs.shape[0] != total.shape[0]:
                 raise ValueError(
-                    "For 'mean', every set needs the same number of rows of choice probabilities."
+                    "For 'mean', every set needs the same number of rows of score probabilities."
                 )
             row_sums = probs.sum(axis=1, keepdims=True)
             if (
@@ -485,7 +487,7 @@ class ResponseRater:
                 or not np.allclose(row_sums, 1.0, rtol=0.0, atol=1e-6)
             ):
                 raise ValueError(
-                    f"Each row of choice probabilities for set {set_id!r} must be "
+                    f"Each row of score probabilities for set {set_id!r} must be "
                     "finite, non-negative and sum to one."
                 )
             # Remove tolerated rounding error without changing the caller's array.
@@ -504,11 +506,11 @@ class ResponseRater:
         self, reference_set_id, contexts, model, temperature=1.0, epsilon=0.0
     ):
         """
-        Ask a decision model to choose among the reference sentences, then score the choices.
+        Ask a decision model for probabilities over the reference sentences, then score them.
 
         The model is called once per reference set, with every context and a copy
-        of that set's sentences in ``int_response`` order as the options. The
-        answers are validated and scored as in :meth:`get_choice_pmfs`.
+        of that set's sentences in ``int_response`` order as the levels. The
+        answers are validated and scored as in :meth:`get_score_pmfs`.
 
         Parameters
         ----------
@@ -531,17 +533,17 @@ class ResponseRater:
         Raises
         ------
         TypeError
-            If ``model`` has no callable ``choice_probabilities`` method or
+            If ``model`` has no callable ``score_probabilities`` method or
             ``contexts`` is a string or bytes.
         ValueError
             If the model returns a number of rows other than ``len(contexts)``, or
-            probabilities that :meth:`get_choice_pmfs` rejects.
+            probabilities that :meth:`get_score_pmfs` rejects.
         """
         if not isinstance(model, DecisionModel) or not callable(
-            model.choice_probabilities
+            model.score_probabilities
         ):
             raise TypeError(
-                "model must implement choice_probabilities(contexts, options)."
+                "model must implement score_probabilities(contexts, levels)."
             )
         if isinstance(contexts, (str, bytes)):
             raise TypeError("contexts must be a sequence of contexts, not a string.")
@@ -550,11 +552,11 @@ class ResponseRater:
         set_ids = self.available_reference_sets if mean else [reference_set_id]
 
         def probabilities_for(set_id):
-            return model.choice_probabilities(
+            return model.score_probabilities(
                 contexts.copy(), self.reference_sentences[set_id].copy()
             )
 
-        return self._score_choices(
+        return self._score_levels(
             set_ids, probabilities_for, temperature, epsilon, n_contexts=len(contexts)
         )
 

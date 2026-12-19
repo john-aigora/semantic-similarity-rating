@@ -72,29 +72,29 @@ survey_pmf = rater.get_survey_response_pmf(pmfs)
 print(survey_pmf)
 ```
 
-## Choice probabilities from decision models
+## Score probabilities from decision models
 
-If your model returns a probability for each option, ask which reference sentence the respondent would most likely say in reply to the survey question. Present each reference set separately.
+If your model returns a probability for each level of a score question, use one set's reference sentences as the levels, from lowest to highest, and ask which sentence the respondent would most likely say in reply to the survey question. Present each reference set separately.
 
-For one set, each row of `get_anchor_kernel` is the PMF that SSR would give the corresponding sentence as a free-text response. `get_choice_pmfs` weights those rows by the model's probabilities. With `"mean"`, it averages the resulting PMFs across sets. Temperature scaling happens once at the end.
+For one set, each row of `get_anchor_kernel` is the PMF that SSR would give the corresponding sentence as a free-text response. `get_score_pmfs` weights those rows by the model's probabilities. With `"mean"`, it averages the resulting PMFs across sets. Temperature scaling happens once at the end.
 
 These examples use the `rater` from the quick start. Each row represents one response, and the columns follow the set's `int_response` order. Use the same row order across sets.
 
 ```python
 probs_1 = np.array([[0.05, 0.10, 0.15, 0.40, 0.30]])
 probs_2 = np.array([[0.05, 0.10, 0.10, 0.50, 0.25]])
-pmfs = rater.get_choice_pmfs("set1", probs_1)
+pmfs = rater.get_score_pmfs("set1", probs_1)
 
 # Average over all reference sets, with one array per set.
-pmfs = rater.get_choice_pmfs("mean", {"set1": probs_1, "set2": probs_2})
+pmfs = rater.get_score_pmfs("mean", {"set1": probs_1, "set2": probs_2})
 ```
 
-To have the rater call your model, implement the `DecisionModel` protocol. The rater calls `choice_probabilities(contexts, options)` once per reference set. Return one probability per option in the order given, with each row summing to one. This simple baseline gives every option equal probability.
+To have the rater call your model, implement the `DecisionModel` protocol. The rater calls `score_probabilities(contexts, levels)` once per reference set. Return one probability per level in the order given, with each row summing to one. This simple baseline gives every level equal probability.
 
 ```python
 class UniformModel:
-    def choice_probabilities(self, contexts, options):
-        return np.full((len(contexts), len(options)), 1 / len(options))
+    def score_probabilities(self, contexts, levels):
+        return np.full((len(contexts), len(levels)), 1 / len(levels))
 
 contexts = [{"respondent": "A frequent buyer"}, {"respondent": "A first-time buyer"}]
 pmfs = rater.get_decision_model_pmfs("mean", contexts, UniformModel())
@@ -102,7 +102,7 @@ pmfs = rater.get_decision_model_pmfs("mean", contexts, UniformModel())
 
 The [Vercel AI Gateway example](examples/vercel_ai_gateway_decision_model.py) makes one request per context per reference set. Your own adapter controls request grouping and concurrency.
 
-If a provider can score multiple questions separately over shared input, you can collect all products for one respondent in one request. For example, eight products and six reference sets require 48 choice questions. Arrange the answers into six arrays, one per set, with a row per respondent–product pair in the same order. Pass the arrays to `get_choice_pmfs("mean", probabilities_by_set)`. Even when questions cannot see each other's answers, showing other products in the shared input can change ratings.
+If a provider can score multiple questions separately over shared input, you can collect all products for one respondent in one request. For example, eight products and six reference sets require 48 score questions. Arrange the answers into six arrays, one per set, with a row per respondent–product pair in the same order. Pass the arrays to `get_score_pmfs("mean", probabilities_by_set)`. Even when questions cannot see each other's answers, showing other products in the shared input can change ratings.
 
 ## Methodology
 

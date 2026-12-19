@@ -252,8 +252,8 @@ class TestResponseRaterUtilities:
         assert info["embedding_dimension"] == EMBEDDING_DIM
 
 
-class TestChoicePmfs:
-    """These tests score choice probabilities over reference sentences through the SSR kernel."""
+class TestScorePmfs:
+    """These tests score probabilities over reference sentences through the SSR kernel."""
 
     def _rater(self, num_sets=1):
         return ResponseRater(
@@ -266,25 +266,25 @@ class TestChoicePmfs:
         return np.array(rows["embedding"].to_list())
 
     @pytest.mark.parametrize(("temperature", "epsilon"), [(1.0, 0.0), (0.5, 0.01)])
-    def test_certain_choice_matches_ssr_score_of_that_sentence(
+    def test_certain_level_matches_ssr_score_of_that_sentence(
         self, temperature, epsilon
     ):
-        """Choosing sentence j with certainty gives the PMF SSR gives sentence j as a response."""
+        """All probability on sentence j gives the PMF SSR gives sentence j as a response."""
         rater = self._rater()
         expected = rater.get_response_pmfs(
             "set1", self._sentence_embeddings(), temperature, epsilon
         )
-        choice = rater.get_choice_pmfs(
+        certain = rater.get_score_pmfs(
             "set1", np.eye(LIKERT_SCALE_SIZE), temperature, epsilon
         )
-        assert np.allclose(choice, expected)
+        assert np.allclose(certain, expected)
         assert np.allclose(
             rater.get_anchor_kernel("set1", temperature, epsilon), expected
         )
 
-    def test_mean_scales_after_mixing_choices_and_averaging_sets(self):
+    def test_mean_scales_after_mixing_levels_and_averaging_sets(self):
         rater = self._rater(num_sets=2)
-        choices = {"set1": [[0.75, 0.25, 0, 0, 0]], "set2": [[0, 0, 0, 0, 1]]}
+        probs = {"set1": [[0.75, 0.25, 0, 0, 0]], "set2": [[0, 0, 0, 0, 1]]}
         first = rater.get_response_pmfs(
             "set1", self._sentence_embeddings(0), epsilon=0.01
         )
@@ -292,12 +292,12 @@ class TestChoicePmfs:
             "set2", self._sentence_embeddings(1), epsilon=0.01
         )
         mean = (0.75 * first[0] + 0.25 * first[1] + second[4]) / 2
-        pmfs = rater.get_choice_pmfs("mean", choices, temperature=0.5, epsilon=0.01)
+        pmfs = rater.get_score_pmfs("mean", probs, temperature=0.5, epsilon=0.01)
         np.testing.assert_allclose(pmfs[0], mean**2 / (mean**2).sum())
 
     def test_low_temperature_still_returns_pmfs(self):
         rater = self._rater()
-        pmfs = rater.get_choice_pmfs("set1", [[0.2] * 5], temperature=0.0001)
+        pmfs = rater.get_score_pmfs("set1", [[0.2] * 5], temperature=0.0001)
         assert_valid_pmf(pmfs, expected_rows=1)
 
     def test_close_float32_anchors_match_direct_and_cached_scoring(self):
@@ -308,16 +308,16 @@ class TestChoicePmfs:
         direct = rater.get_response_pmfs("set1", anchors)
         stats = rater.compute_response_similarities(anchors)
         cached = rater.pmfs_from_similarities("set1", stats)
-        certain = rater.get_choice_pmfs("set1", np.eye(5))
+        certain = rater.get_score_pmfs("set1", np.eye(5))
         np.testing.assert_allclose(direct.sum(axis=1), 1.0, rtol=2e-7)
         np.testing.assert_allclose(cached, direct)
         np.testing.assert_allclose(certain, direct)
 
-    def test_rounded_choice_weights_normalize_without_mutating_input(self):
+    def test_rounded_level_weights_normalize_without_mutating_input(self):
         rater = self._rater()
         probs = np.array([[0.5, 0.5000009, 0, 0, 0]])
         probs.setflags(write=False)
-        result = rater.get_choice_pmfs("set1", probs)
+        result = rater.get_score_pmfs("set1", probs)
         np.testing.assert_allclose(result.sum(axis=1), 1.0, rtol=1e-12)
         np.testing.assert_allclose(
             result, (probs / probs.sum()) @ rater.get_anchor_kernel("set1")
@@ -335,14 +335,14 @@ class TestChoicePmfs:
     def test_invalid_scoring_settings_rejected(self, parameter, value):
         rater = self._rater()
         with pytest.raises(ValueError, match=parameter):
-            rater.get_choice_pmfs("set1", [[0.2] * 5], **{parameter: value})
+            rater.get_score_pmfs("set1", [[0.2] * 5], **{parameter: value})
 
-    def test_mixed_choice_is_the_weighted_average_of_kernel_rows(self):
-        """A split choice gives the probability-weighted mix of the sentences' SSR PMFs."""
+    def test_mixed_levels_are_the_weighted_average_of_kernel_rows(self):
+        """Split probability gives the probability-weighted mix of the sentences' SSR PMFs."""
         rater = self._rater()
         kernel = rater.get_anchor_kernel("set1")
         probs = np.array([[0.5, 0.0, 0.0, 0.0, 0.5], [0.2] * 5])
-        pmfs = rater.get_choice_pmfs("set1", probs)
+        pmfs = rater.get_score_pmfs("set1", probs)
         assert_valid_pmf(pmfs, expected_rows=2)
         assert np.allclose(pmfs[0], (kernel[0] + kernel[4]) / 2)
 
@@ -351,10 +351,10 @@ class TestChoicePmfs:
         rater = self._rater(num_sets=2)
         probs = {"set1": np.eye(LIKERT_SCALE_SIZE), "set2": np.full((5, 5), 0.2)}
         expected = (
-            rater.get_choice_pmfs("set1", probs["set1"])
-            + rater.get_choice_pmfs("set2", probs["set2"])
+            rater.get_score_pmfs("set1", probs["set1"])
+            + rater.get_score_pmfs("set2", probs["set2"])
         ) / 2
-        assert np.allclose(rater.get_choice_pmfs("mean", probs), expected)
+        assert np.allclose(rater.get_score_pmfs("mean", probs), expected)
         for bad in (
             {"set1": probs["set1"]},
             {**probs, "set3": probs["set1"]},
@@ -362,9 +362,9 @@ class TestChoicePmfs:
             [probs["set1"], probs["set2"]],
         ):
             with pytest.raises(ValueError):
-                rater.get_choice_pmfs("mean", bad)
+                rater.get_score_pmfs("mean", bad)
 
-    def test_invalid_choice_probabilities_rejected(self):
+    def test_invalid_score_probabilities_rejected(self):
         """Rows that are not probability distributions, or have the wrong shape, are rejected."""
         rater = self._rater()
         for bad in (
@@ -376,9 +376,9 @@ class TestChoicePmfs:
             np.array([[np.nan, 0.25, 0.25, 0.25, 0.25]]),
         ):
             with pytest.raises(ValueError):
-                rater.get_choice_pmfs("set1", bad)
+                rater.get_score_pmfs("set1", bad)
 
-    def test_decision_model_gets_each_set_and_its_choices_are_scored(self):
+    def test_decision_model_gets_each_set_and_its_answers_are_scored(self):
         """Any DecisionModel is asked once per set with that set's sentences, and its answer is scored."""
         df = create_test_dataframe(include_embeddings=True, num_sets=2).with_columns(
             po.concat_str([po.col("id"), po.lit(": "), po.col("sentence")]).alias(
@@ -392,11 +392,11 @@ class TestChoicePmfs:
                 self.calls = []
                 self.buffer = np.empty((2, LIKERT_SCALE_SIZE))
 
-            def choice_probabilities(self, contexts, options):
-                self.calls.append((list(contexts), list(options)))
+            def score_probabilities(self, contexts, levels):
+                self.calls.append((list(contexts), list(levels)))
                 # Reuse the same output buffer for different answers across sets.
                 self.buffer.fill(0)
-                columns = [0, -1] if options[0].startswith("set1") else [-1, 0]
+                columns = [0, -1] if levels[0].startswith("set1") else [-1, 0]
                 self.buffer[[0, 1], columns] = 1.0
                 return self.buffer
 
@@ -406,7 +406,7 @@ class TestChoicePmfs:
         pmfs = rater.get_decision_model_pmfs(
             "mean", iter(contexts), model, temperature=0.5, epsilon=0.01
         )
-        assert [options for _, options in model.calls] == [
+        assert [levels for _, levels in model.calls] == [
             rater.get_reference_sentences("set1"),
             rater.get_reference_sentences("set2"),
         ]
@@ -415,21 +415,21 @@ class TestChoicePmfs:
         second = first[::-1]
         np.testing.assert_allclose(
             pmfs,
-            rater.get_choice_pmfs(
+            rater.get_score_pmfs(
                 "mean", {"set1": first, "set2": second}, temperature=0.5, epsilon=0.01
             ),
         )
         single = rater.get_decision_model_pmfs("set2", contexts, StubModel())
-        np.testing.assert_allclose(single, rater.get_choice_pmfs("set2", second))
+        np.testing.assert_allclose(single, rater.get_score_pmfs("set2", second))
 
     def test_decision_model_boundary_is_checked(self):
         """A non-model, or a model returning the wrong number of rows, is rejected."""
         rater = self._rater()
 
         class ShortModel:
-            def choice_probabilities(self, contexts, options):
+            def score_probabilities(self, contexts, levels):
                 contexts.pop()
-                return np.full((1, len(options)), 1 / len(options))
+                return np.full((1, len(levels)), 1 / len(levels))
 
         with pytest.raises(TypeError):
             rater.get_decision_model_pmfs("set1", ["a", "b"], object())
@@ -442,9 +442,9 @@ class TestChoicePmfs:
         class InvalidModel:
             calls = 0
 
-            def choice_probabilities(self, contexts, options):
+            def score_probabilities(self, contexts, levels):
                 self.calls += 1
-                return np.zeros((len(contexts), len(options)))
+                return np.zeros((len(contexts), len(levels)))
 
         model = InvalidModel()
         with pytest.raises(ValueError, match="sum to one"):
